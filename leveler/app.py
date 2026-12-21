@@ -108,6 +108,68 @@ class Tooltip:
             self.tip = None
 
 
+class CellTooltip:
+    """Shows a list cell's whole text when the pointer rests on it and the column is
+    too narrow to show it all."""
+
+    def __init__(self, tree: ttk.Treeview, cell_font: font.Font):
+        self.tree, self.font = tree, cell_font
+        self.cell, self.tip, self.pending = None, None, None
+        tree.bind("<Motion>", self._move, add=True)
+        tree.bind("<Leave>", self._hide, add=True)
+        tree.bind("<ButtonPress>", self._hide, add=True)
+        tree.bind("<MouseWheel>", self._hide, add=True)
+
+    def _move(self, event):
+        row, col = self.tree.identify_row(event.y), self.tree.identify_column(event.x)
+        cell = (row, col) if row and col else None  # no row over the headings
+        if cell == self.cell:
+            return
+        self._hide()
+        self.cell = cell
+        if cell:
+            self.pending = self.tree.after(400, self._show, event.x_root, event.y_root)
+
+    def _show(self, x, y):
+        self.pending = None
+        row, col = self.cell
+        index = int(col[1:]) - 1
+        values = self.tree.item(row, "values")
+        if index >= len(values):
+            return
+        text = str(values[index])
+        width = self.tree.column(col, "width")
+        if not text or self.font.measure(text) + 12 <= width:
+            return  # all of it is showing already
+        self.tip = tk.Toplevel(self.tree, bg=HOVER)
+        self.tip.wm_overrideredirect(True)
+        self.tip.withdraw()
+        self.tip.attributes("-topmost", True)
+        tk.Label(self.tip, text=text, bg="#111214", fg=FG, justify="left",
+                 wraplength=max(320, int(self.font.measure("0") * 70)), padx=8, pady=5,
+                 font=self.font).pack(padx=1, pady=1)
+        # Keep it inside the window, and above the pointer near the bottom of the screen
+        self.tip.update_idletasks()
+        w, h = self.tip.winfo_reqwidth(), self.tip.winfo_reqheight()
+        window = self.tree.winfo_toplevel()
+        right = window.winfo_rootx() + window.winfo_width()
+        left = max(window.winfo_rootx(), min(x + 12, right - w))
+        top = y + 18
+        if top + h > self.tree.winfo_screenheight() + self.tree.winfo_vrooty():
+            top = y - h - 8
+        self.tip.wm_geometry(f"+{left}+{top}")
+        self.tip.deiconify()
+
+    def _hide(self, _=None):
+        if self.pending:
+            self.tree.after_cancel(self.pending)
+            self.pending = None
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
+        self.cell = None
+
+
 def tip(widget, text):
     Tooltip(widget, text)
     return widget
@@ -456,9 +518,18 @@ class App(BaseTk):
             self.tree.column(cid, width=int(width * scale), minwidth=40, anchor=anchor,
                              stretch=cid in ("name", "folder", "status"))
         scroll = ttk.Scrollbar(holder, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
+        sideways = ttk.Scrollbar(holder, orient="horizontal", command=self.tree.xview)
+
+        def show_sideways(first, last):
+            """The sideways scrollbar only shows when the columns don't all fit."""
+            sideways.set(first, last)
+            if float(first) <= 0 and float(last) >= 1:
+                sideways.pack_forget()
+            elif not sideways.winfo_ismapped():
+                sideways.pack(side="bottom", fill="x", before=self.tree)
+        self.tree.configure(yscrollcommand=scroll.set, xscrollcommand=show_sideways)
         scroll.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
         for tag, color in (("good", GOOD), ("warn", WARN), ("bad", BAD), ("busy", ACCENT),
                            ("muted", MUTED)):
             self.tree.tag_configure(tag, foreground=color)
@@ -469,6 +540,7 @@ class App(BaseTk):
                  "losslessly for MP3, AAC and Opus, in music files and MP4, MKV and WebM\n"
                  "videos; anything else has only its sound re-encoded, if Re-encode when\n"
                  "needed is checked.")
+        self.tree_tip = CellTooltip(self.tree, self.ui_font)
         self.tree.bind("<Double-1>", self._double_click)
         self.tree.bind("<Button-3>", self._context_menu)
         self.tree.bind("<Delete>", lambda e: self._remove_selected())

@@ -18,7 +18,8 @@ it. Nothing to install, and nothing goes online.
 4. Set the target volume, choose where to save, and press **Normalize**.
 
 The map at the top shows every file as a dot: where it is now, and where it
-will land.
+will land. If a message in the list is cut off, rest the pointer on it to read
+the whole thing.
 
 ## Lossless where possible
 
